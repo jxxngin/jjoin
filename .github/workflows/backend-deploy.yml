@@ -1,6 +1,7 @@
 # 백엔드 이미지를 만들어 GHCR(ghcr.io/jxxngin/jjoin-backend)에 올리고, 서버가 설정돼 있으면 SSH로 새 이미지를 띄운다.
 # - 이미지는 x86(E2.1.Micro)·ARM(A1.Flex) 서버 모두에서 돌도록 두 가지로 만든다.
 # - 서버 배포는 GitHub Secrets에 DEPLOY_HOST·DEPLOY_USER·DEPLOY_SSH_KEY가 있을 때만 한다. (backend/DEPLOY.md)
+# - 액션은 태그가 옮겨져도 바뀌지 않도록 커밋 SHA로 고정한다. 올릴 때는 뒤 주석의 버전과 SHA를 함께 바꾼다.
 name: 백엔드 배포
 
 on:
@@ -21,33 +22,36 @@ concurrency:
 
 jobs:
   image:
+    # 수동 실행(workflow_dispatch)은 아무 브랜치에서나 고를 수 있다.
+    # 검토 안 된 브랜치가 이미지를 올리거나 배포 Secret(SSH 키)을 쓰지 않도록 main에서만 돈다.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
           java-version: 21
 
-      - uses: gradle/actions/setup-gradle@v5
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
 
       - name: 테스트 (단위 + Postgres 통합)
         working-directory: backend
         run: ./gradlew test --console=plain
 
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
       - name: 이미지 만들고 올리기
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: backend
           platforms: linux/amd64,linux/arm64
@@ -62,6 +66,7 @@ jobs:
   # Secret API_DOMAIN(예: 152-70-1-2.sslip.io)이 있으면 Caddy(HTTPS 입구, B3 문의 API)도 켠다.
   deploy:
     needs: image
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -76,14 +81,14 @@ jobs:
         if: env.DEPLOY_HOST == ''
         run: echo "DEPLOY_HOST가 없어 서버 배포를 건너뜁니다. (이미지는 GHCR에 올라갔어요)"
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         if: env.DEPLOY_HOST != ''
         with:
           sparse-checkout: backend/deploy
 
       - name: 설정 파일 올리기 (docker-compose.yml, Caddyfile)
         if: env.DEPLOY_HOST != ''
-        uses: appleboy/scp-action@v1
+        uses: appleboy/scp-action@ff85246acaad7bdce478db94a363cd2bf7c90345 # v1.0.0
         with:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
@@ -94,7 +99,7 @@ jobs:
 
       - name: 서버에서 새 이미지 띄우기
         if: env.DEPLOY_HOST != ''
-        uses: appleboy/ssh-action@v1
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         with:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
