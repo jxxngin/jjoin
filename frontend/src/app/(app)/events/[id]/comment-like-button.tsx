@@ -1,11 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toggleCommentLike } from "../comment-actions";
 
 // 댓글 하트. 누르면 바로 빨간 하트와 숫자가 바뀌고, 서버 저장은 뒤에서 한다.
 // 누른 상태는 이 버튼이 들고 있는다. (useOptimistic은 저장이 끝나면 서버의 예전 값으로 돌아가 하트가 풀렸다)
-// 저장에 실패하면 원래대로 되돌린다.
+// 빠르게 여러 번 누르면 저장 요청이 겹쳐 늦게 끝난 예전 요청이 마지막 값이 될 수 있다.
+// 그래서 저장은 한 번에 하나씩만 보내고, 끝날 때마다 마지막으로 누른 상태와 다르면 그 상태를 다시 저장한다.
+// 저장에 실패하면 서버에 저장된 상태로 되돌린다.
 // likers: 누른 사람 닉네임 (길게 누르거나 마우스를 올리면 보인다)
 export function CommentLikeButton({
   commentId,
@@ -19,13 +21,36 @@ export function CommentLikeButton({
   likers: string[];
 }) {
   const [state, setState] = useState({ liked, count });
+  const saved = useRef(liked); // 서버에 저장된 상태
+  const wanted = useRef(liked); // 마지막으로 누른 상태 (화면과 같다)
+  const saving = useRef(false);
 
-  async function toggle() {
-    const before = state;
-    const next = { liked: !state.liked, count: state.count + (state.liked ? -1 : 1) };
-    setState(next);
-    const result = await toggleCommentLike(commentId, next.liked);
-    if (result.error) setState(before);
+  function toggle() {
+    const next = !wanted.current;
+    wanted.current = next;
+    setState((s) => ({ liked: next, count: s.count + (next ? 1 : -1) }));
+    if (!saving.current) void save();
+  }
+
+  async function save() {
+    saving.current = true;
+    try {
+      while (wanted.current !== saved.current) {
+        const target = wanted.current;
+        const result = await toggleCommentLike(commentId, target).catch(() => ({ error: "network" }));
+        if (result.error) {
+          const back = saved.current;
+          if (wanted.current !== back) {
+            wanted.current = back;
+            setState((s) => ({ liked: back, count: s.count + (back ? 1 : -1) }));
+          }
+          return;
+        }
+        saved.current = target;
+      }
+    } finally {
+      saving.current = false;
+    }
   }
 
   return (
